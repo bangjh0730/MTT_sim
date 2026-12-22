@@ -7,7 +7,7 @@ T_SLOTS       = 2000    # eval horizon (1000 s)
 T_SLOTS_TRAIN = 2000    # training horizon (600 s)
 
 # ---- Scenario ----
-MAP_SIZE  = 2000.0      # m, square area
+MAP_SIZE  = 1000.0      # m, square area
 NUM_UAVS  = 3
 NUM_TEAMS = 2           # ground rescue teams, N_g
 
