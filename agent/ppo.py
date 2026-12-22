@@ -159,7 +159,8 @@ def train(save_path, episodes=TRAIN_EPISODES, workers=NUM_WORKERS,
                 f.flush()
                 print(f"[train {done:6d}/{episodes}] utility={row[1]:.2f}  rescued={row[2]:.1f}/{row[3]:.1f}  "
                       f"lost={row[4]:.1f}  steps={row[5]}  ent={row[8]:.2f}  "
-                      f"elapsed={row[9] / 60:.1f} min", flush=True)
+                      f"elapsed={row[9] / 60:.1f} min  ETA={row[9] / done * (episodes - done) / 3600:.1f}h",
+                      flush=True)
                 if done >= next_save or done >= episodes:
                     torch.save(policy.state_dict(), os.path.join(save_path, f"{tag}.pt"))
                     torch.save(policy.state_dict(), os.path.join(save_path, f"{tag}_{done}.pt"))
