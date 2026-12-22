@@ -103,10 +103,15 @@ def _worker_init():
 
 
 def collect_mission(state_dict, seed, q_true, q_mode, fixed_chain, event_mode):
-    """Runs one training mission with the given policy weights (in a worker)."""
+    """Runs one training mission with the given policy weights (in a worker).
+
+    Weights come in and observations go out as NumPy arrays, not torch tensors:
+    torch passes tensors between processes through shared-memory file handles, one
+    per tensor, and thousands of small observation tensors per mission exhaust them
+    ("unable to mmap ... Cannot allocate memory")."""
     from envs.MTTEnv import MTTEnv
     policy = BuilderPolicy()
-    policy.load_state_dict(state_dict)
+    policy.load_state_dict({k: torch.from_numpy(v) for k, v in state_dict.items()})
     policy.eval()
     agent = Agent(RLBuilder(policy, greedy=False), q_mode=q_mode,
                   event_mode=event_mode, fixed_chain=fixed_chain)
@@ -114,7 +119,16 @@ def collect_mission(state_dict, seed, q_true, q_mode, fixed_chain, event_mode):
     m = run_mission(MTTEnv(t_slots=T_SLOTS_TRAIN), agent, seed=seed, q_true=q_true,
                     T=T_SLOTS_TRAIN)
     agent.recorder.close()
+    for st in agent.recorder.steps:
+        st["obs"] = {k: v.numpy() for k, v in st["obs"].items()}
     return agent.recorder.steps, m
+
+
+def _to_torch(rollouts):
+    for r in rollouts:
+        for st in r:
+            st["obs"] = {k: torch.from_numpy(v) for k, v in st["obs"].items()}
+    return rollouts
 
 
 def train(save_path, episodes=TRAIN_EPISODES, workers=NUM_WORKERS,
@@ -140,11 +154,11 @@ def train(save_path, episodes=TRAIN_EPISODES, workers=NUM_WORKERS,
         try:
             while done < episodes:
                 n = min(missions_per_update, episodes - done)
-                sd = {k: v.detach().clone() for k, v in policy.state_dict().items()}
+                sd = {k: v.detach().cpu().numpy().copy() for k, v in policy.state_dict().items()}
                 args = [(sd, int(rng.integers(1 << 30)), float(np.exp(rng.uniform(lo, hi))),
                          q_mode, fixed_chain, event_mode) for _ in range(n)]
                 results = pool.starmap(collect_mission, args) if pool else [collect_mission(*a) for a in args]
-                rollouts = [r for r, _ in results]
+                rollouts = _to_torch([r for r, _ in results])
                 ms = [m for _, m in results]
                 policy.train()
                 st = ppo_update(policy, opt, rollouts)

@@ -16,7 +16,7 @@ import config.params as P
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["train", "eval"], default="eval")
+    ap.add_argument("--mode", choices=["train", "eval"], default="train")
     ap.add_argument("--builder", choices=["rl", "heuristic"], default="rl")
     ap.add_argument("--fixed_chain", action="store_true",
                     help="ablation: every target gets a rescue and the full chain; tracks mandatory")
