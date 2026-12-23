@@ -1,7 +1,7 @@
 """Agentic multi-UAV search and rescue.
 
   python main.py --mode train [--episodes 10000] [--workers 8] [--missions_per_update 8] [--fixed_chain]
-  python main.py --mode eval  --builder rl|heuristic [--fixed_chain]
+  python main.py --mode eval  --builder rl|heuristic|grstaps|tase|reimer|bgdts
                  [--q_mode fixed|filter|full|oracle] [--event_mode event|periodic]
                  [--seeds 10] [--q_true 0.05]
 """
@@ -17,9 +17,10 @@ import config.params as P
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["train", "eval"], default="train")
-    ap.add_argument("--builder", choices=["rl", "heuristic"], default="rl")
+    ap.add_argument("--builder", choices=["rl", "heuristic", "grstaps", "tase", "reimer", "bgdts"],
+                    default="rl", help="proposed agent (rl) or a baseline; see agent/factory.py")
     ap.add_argument("--fixed_chain", action="store_true",
-                    help="ablation: every target gets a rescue and the full chain; tracks mandatory")
+                    help="train: fixed subtask chains (the TASE baseline, evaluated with --builder tase)")
     ap.add_argument("--q_mode", choices=["fixed", "filter", "full", "oracle"], default="full")
     ap.add_argument("--event_mode", choices=["event", "periodic"], default="event")
     ap.add_argument("--episodes", type=int, default=P.TRAIN_EPISODES, help="train: number of missions")
@@ -34,7 +35,8 @@ def main():
 
     from envs.MTTEnv import MTTEnv
     print(f"[Config] map={P.MAP_SIZE:.0f} m  uavs={P.NUM_UAVS}  teams={P.NUM_TEAMS}  "
-          f"p_b={P.P_BIRTH}  q_prior={P.Q_PRIOR}  xi={P.XI}  T_surv={P.T_SURV}")
+          f"p_b={P.P_BIRTH}  q_true={P.Q_TRUE}  q_prior={P.Q_PRIOR}  v_target={P.V_MAX_TARGET * 3.6:.0f} km/h  "
+          f"reward={P.REWARD}  T_surv={P.T_SURV}")
 
     if args.mode == "train":
         from agent.ppo import train
@@ -43,22 +45,10 @@ def main():
               fixed_chain=args.fixed_chain, event_mode=args.event_mode)
         return
 
-    import torch
-    from agent.agent import Agent
-    from agent.builders import RLBuilder, HeuristicBuilder
-    from agent.policy import BuilderPolicy
+    from agent.factory import make_agent
     from agent.runner import run_mission
 
-    if args.builder == "rl":
-        policy = BuilderPolicy()
-        tag = "fixed_chain" if args.fixed_chain else "policy"
-        policy.load_state_dict(torch.load(os.path.join(args.save, f"{tag}.pt")))
-        policy.eval()
-        builder = RLBuilder(policy, greedy=True)
-    else:
-        builder = HeuristicBuilder()
-    agent = Agent(builder, q_mode=args.q_mode, event_mode=args.event_mode,
-                  fixed_chain=args.fixed_chain)
+    agent = make_agent(args.builder, args.save, q_mode=args.q_mode, event_mode=args.event_mode)
     env = MTTEnv(t_slots=P.T_SLOTS)
 
     runs = []
@@ -75,7 +65,7 @@ def main():
     summary = {k: float(np.nanmean([r[k] for r in runs])) for k in keys}
     print("[Mean] " + "  ".join(f"{k}={v:.3f}" for k, v in summary.items()))
     os.makedirs(args.save, exist_ok=True)
-    name = f"eval_{args.builder}{'_fixedchain' if args.fixed_chain else ''}_{args.q_mode}_{args.event_mode}.json"
+    name = f"eval_{args.builder}_{args.q_mode}_{args.event_mode}.json"
     with open(os.path.join(args.save, name), "w") as f:
         json.dump({"summary": summary, "runs": runs}, f, indent=1, default=float)
 

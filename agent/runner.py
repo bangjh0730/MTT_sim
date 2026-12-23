@@ -5,14 +5,20 @@ from config.params import DT
 from envs.schedule import DisturbanceSchedule
 
 
-def run_mission(env, agent, seed, q_true, T=None):
+def run_mission(env, agent, seed, q_true, T=None, diagnostics=False):
     T = env.T if T is None else T
     schedule = DisturbanceSchedule(seed, T)
     obs = env.reset(seed=seed, q_true=q_true)
     agent.reset(env, q_true)
+    diag = None
+    if diagnostics:
+        from agent.diagnostics import Diagnostics
+        diag = Diagnostics()
     for _ in range(T):
         cmds = agent.step(obs)
         obs = env.step(cmds, schedule)
+        if diag is not None:
+            diag.step(env, agent, cmds, obs)
     agent.step(obs)                      # ingest the last slot (rescues credited)
     m = env.metrics()
     chains = {}
@@ -23,4 +29,6 @@ def run_mission(env, agent, seed, q_true, T=None):
               "mean_decision_ms": 1e3 * float(np.mean(agent.decision_times)) if agent.decision_times else 0.0,
               "q_true": q_true, "q_final": agent.corrector.q_hat,
               "chains": chains})
+    if diag is not None:
+        m["diagnostics"] = diag.summary()
     return m

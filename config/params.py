@@ -4,23 +4,23 @@ import numpy as np
 # ---- Time ----
 DT            = 0.5     # s, slot duration
 T_SLOTS       = 2000    # eval horizon (1000 s)
-T_SLOTS_TRAIN = 2000    # training horizon (600 s)
+T_SLOTS_TRAIN = 2000    # training horizon (1000 s)
 
 # ---- Scenario ----
-MAP_SIZE  = 1000.0      # m, square area
-NUM_UAVS  = 3
-NUM_TEAMS = 2           # ground rescue teams, N_g
+MAP_SIZE  = 2000.0      # m, square area
+NUM_UAVS  = 5
+NUM_TEAMS = 3           # ground rescue teams, N_g
 
 # ---- UAV ----
 H     = 100.0           # m, altitude
 V_MAX = 20.0            # m/s
 
 # ---- Target motion (white-noise acceleration, eqs. (2)-(4)) ----
-V_MAX_TARGET = 5.0 / 3.6   # m/s, walking pace (5 km/h)
-Q_TRUE       = 0.05        # (m/s^2)^2, nominal true acceleration noise intensity
+V_MAX_TARGET = 10.0 / 3.6  # m/s (10 km/h)
+Q_TRUE       = 0.5         # (m/s^2)^2, nominal true acceleration noise intensity
 # Training draws the true q per mission from this range (log-uniform), so the
 # policy never sees a single fixed motion model.
-Q_TRUE_RANGE = (0.01, 0.2)
+Q_TRUE_RANGE = (0.05, 2.0)
 # Prior the agent starts every mission from. Deliberately different from Q_TRUE:
 # the agent has to correct it online (feedback / reflection).
 Q_PRIOR      = 0.01
@@ -82,6 +82,12 @@ STANDOFF = 100.0                   # m
 # ---- Ground teams ----
 V_TEAM = 10.0                      # m/s
 R_G    = 20.0                      # m, rescue radius around the TRUE position
+
+# ---- Reward ----
+# "rescue": 1 per rescued target (proposed); "utility": survival utility u_k;
+# "rescue+utility": 1 + u_k. Returns are discounted by gamma ** (elapsed s) either way,
+# so earlier rescues are still preferred.
+REWARD = "rescue"
 
 # ---- Survival ----
 XI     = 60.0                      # s, survival time constant

@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from config.params import (DT, NIS_EVENT, PERIOD_SLOTS, TEAM_LATE_S, MIN_REPLAN_GAP)
+from config.params import (DT, NIS_EVENT, PERIOD_SLOTS, TEAM_LATE_S, MIN_REPLAN_GAP, REWARD)
 from agent.tracker import Tracker
 from agent.reflection import MotionModelCorrector
 from agent.world_model import RegionBelief, reacquire_time
@@ -21,6 +21,15 @@ from agent.world_model import RegionBelief, reacquire_time
 DEADLINE_WARN = 10.0     # s
 from agent.task_model import BuildState, Snapshot, Plan
 from agent.executor import dispatch
+
+
+def reward_of(u):
+    """Training reward of one rescue with survival utility u (config REWARD)."""
+    if REWARD == "rescue":
+        return 1.0
+    if REWARD == "rescue+utility":
+        return 1.0 + u
+    return u
 
 
 class Agent:
@@ -67,7 +76,7 @@ class Agent:
         events += ["detection"] * len(new)
 
         if self.recorder is not None:
-            self.recorder.pending += sum(u for _, _, u in obs["rescued"])
+            self.recorder.pending += sum(reward_of(u) for _, _, u in obs["rescued"])
         for k, _, _ in obs["rescued"]:
             self._drop_target(k); events.append("rescue")
         for k in obs["lost"]:
