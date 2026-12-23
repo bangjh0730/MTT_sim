@@ -129,5 +129,5 @@ HIDDEN         = 64
 # ---- Training ----
 TRAIN_EPISODES      = 10000   # missions
 NUM_WORKERS         = 16       # parallel processes collecting missions
-MISSIONS_PER_UPDATE = 8       # missions per PPO update
+MISSIONS_PER_UPDATE = 16      # missions per PPO update (= NUM_WORKERS, so no worker sits idle)
 SAVE_EVERY          = 500     # missions between checkpoints

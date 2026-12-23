@@ -44,35 +44,32 @@ class BuilderPolicy(nn.Module):
 
     # ------------------------------------------------------------------
     def forward_batch(self, obs_list):
-        """Returns (logits [B, Cmax] with -inf on padding, cand_mask [B, Cmax], value [B])."""
-        B, h = len(obs_list), self.h
-        sizes = [[o[k].shape[0] for k in NODE_TYPES] for o in obs_list]
-        n_nodes = [1 + sum(s) for s in sizes]
-        Nmax = max(n_nodes)
-        nodes = torch.zeros(B, Nmax, h)
-        pad = torch.ones(B, Nmax, dtype=torch.bool)
+        """Returns (logits [B, Cmax] with -inf on padding, cand_mask [B, Cmax], value [B]).
 
-        g = self.glob(torch.cat([o["global"] for o in obs_list], 0)) + self.type_emb.weight[0]
-        nodes[:, 0] = g
-        offsets = []                                   # per sample: start index of each type
-        for b, s in enumerate(sizes):
-            off, acc = {}, 1
-            for k, n in zip(NODE_TYPES, s):
-                off[k] = acc
-                acc += n
-            offsets.append(off)
-            pad[b, :n_nodes[b]] = False
+        Fully vectorized: the samples' nodes and candidates are concatenated and
+        scattered into padded tensors with index arithmetic, no per-sample loop."""
+        B, h = len(obs_list), self.h
+        ar = torch.arange(B)
+        cnt = {k: torch.tensor([o[k].shape[0] for o in obs_list]) for k in NODE_TYPES}
+        off, acc = {}, torch.ones(B, dtype=torch.long)
+        for k in NODE_TYPES:
+            off[k] = acc.clone()
+            acc = acc + cnt[k]
+        n_nodes = acc                                   # 1 (global) + all nodes
+        Nmax = int(n_nodes.max())
+        nodes = torch.zeros(B, Nmax, h)
+        nodes[:, 0] = self.glob(torch.cat([o["global"] for o in obs_list], 0)) + self.type_emb.weight[0]
         for j, k in enumerate(NODE_TYPES):
-            xs = [o[k] for o in obs_list]
-            if sum(x.shape[0] for x in xs) == 0:
+            c = cnt[k]
+            tot = int(c.sum())
+            if tot == 0:
                 continue
-            e = self.enc[k](torch.cat(xs, 0)) + self.type_emb.weight[j + 1]
-            p = 0
-            for b, x in enumerate(xs):
-                n = x.shape[0]
-                if n:
-                    nodes[b, offsets[b][k]:offsets[b][k] + n] = e[p:p + n]
-                    p += n
+            e = self.enc[k](torch.cat([o[k] for o in obs_list], 0)) + self.type_emb.weight[j + 1]
+            b_idx = torch.repeat_interleave(ar, c)
+            start = torch.cumsum(c, 0) - c
+            local = torch.arange(tot) - torch.repeat_interleave(start, c)
+            nodes = nodes.index_put((b_idx, off[k][b_idx] + local), e)
+        pad = torch.arange(Nmax).unsqueeze(0) >= n_nodes.unsqueeze(1)
 
         a, _ = self.attn(nodes, nodes, nodes, key_padding_mask=pad)
         nodes = self.norm(nodes + a)
@@ -80,39 +77,28 @@ class BuilderPolicy(nn.Module):
         nodes = nodes.masked_fill(pad.unsqueeze(-1), 0.0)
 
         # critic: global node + mean of the other nodes
-        cnt = (~pad).sum(1, keepdim=True).clamp(min=2) - 1
-        mean_rest = (nodes[:, 1:].sum(1)) / cnt
-        value = self.critic(torch.cat([nodes[:, 0], mean_rest], -1)).squeeze(-1)
+        cnt_rest = (~pad).sum(1, keepdim=True).clamp(min=2) - 1
+        value = self.critic(torch.cat([nodes[:, 0], nodes[:, 1:].sum(1) / cnt_rest], -1)).squeeze(-1)
 
         # actor: gather the nodes each candidate refers to
-        Cmax = max(o["kind"].shape[0] for o in obs_list)
-        kind = torch.zeros(B, Cmax, dtype=torch.long)
-        ent_pos = torch.zeros(B, Cmax, dtype=torch.long)
-        ex_pos = torch.zeros(B, Cmax, dtype=torch.long)
-        ent_on = torch.zeros(B, Cmax, 1)
-        ex_on = torch.zeros(B, Cmax, 1)
-        pair = torch.zeros(B, Cmax, PAIR_DIM)
-        cmask = torch.zeros(B, Cmax, dtype=torch.bool)
-        for b, o in enumerate(obs_list):
-            c = o["kind"].shape[0]
-            cmask[b, :c] = True
-            kind[b, :c] = o["kind"]
-            pair[b, :c] = o["pair"]
-            off = offsets[b]
-            et, ei = o["ent_type"], o["ent_idx"]
-            base_e = torch.where(et == 1, off["target"], off["region"])
-            ent_pos[b, :c] = torch.where(et > 0, base_e + ei, torch.zeros_like(ei))
-            ent_on[b, :c, 0] = (et > 0).float()
-            xt, xi = o["ex_type"], o["ex_idx"]
-            base_x = torch.where(xt == 1, off["uav"], off["team"])
-            ex_pos[b, :c] = torch.where(xt > 0, base_x + xi, torch.zeros_like(xi))
-            ex_on[b, :c, 0] = (xt > 0).float()
-        idx = torch.arange(B).unsqueeze(1)
-        ent = nodes[idx, ent_pos] * ent_on
-        ex = nodes[idx, ex_pos] * ex_on
-        glob = nodes[:, 0:1].expand(-1, Cmax, -1)
-        x = torch.cat([self.kind_emb(kind), ent, ex, glob, pair], -1)
-        logits = self.actor(x).squeeze(-1).masked_fill(~cmask, float("-inf"))
+        cc = torch.tensor([o["kind"].shape[0] for o in obs_list])
+        Cmax, totc = int(cc.max()), int(cc.sum())
+        cb = torch.repeat_interleave(ar, cc)
+        cl = torch.arange(totc) - torch.repeat_interleave(torch.cumsum(cc, 0) - cc, cc)
+        kind = torch.cat([o["kind"] for o in obs_list])
+        et = torch.cat([o["ent_type"] for o in obs_list]); ei = torch.cat([o["ent_idx"] for o in obs_list])
+        xt = torch.cat([o["ex_type"] for o in obs_list]); xi = torch.cat([o["ex_idx"] for o in obs_list])
+        pair = torch.cat([o["pair"] for o in obs_list], 0)
+        ent_pos = torch.where(et == 1, off["target"][cb] + ei,
+                              torch.where(et == 2, off["region"][cb] + ei, torch.zeros_like(ei)))
+        ex_pos = torch.where(xt == 1, off["uav"][cb] + xi,
+                             torch.where(xt == 2, off["team"][cb] + xi, torch.zeros_like(xi)))
+        ent = nodes[cb, ent_pos] * (et > 0).float().unsqueeze(-1)
+        ex = nodes[cb, ex_pos] * (xt > 0).float().unsqueeze(-1)
+        x = torch.cat([self.kind_emb(kind), ent, ex, nodes[cb, 0], pair], -1)
+        score = self.actor(x).squeeze(-1)
+        logits = torch.full((B, Cmax), float("-inf")).index_put((cb, cl), score)
+        cmask = torch.zeros(B, Cmax, dtype=torch.bool).index_put((cb, cl), torch.ones(totc, dtype=torch.bool))
         return logits, cmask, value
 
     def forward(self, obs):
