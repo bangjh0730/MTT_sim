@@ -3,12 +3,13 @@ import numpy as np
 
 # ---- Time ----
 DT            = 0.5     # s, slot duration
-T_SLOTS       = 2000    # eval horizon (1000 s)
-T_SLOTS_TRAIN = 2000    # training horizon (1000 s)
+T_SLOTS       = 3600    # eval horizon (1800 s = 30 min)
+T_SLOTS_TRAIN = 3600    # training horizon (1800 s)
+BIRTH_END_SLOT = 3200   # targets appear only up to this slot (1600 s); the rest drains
 
 # ---- Scenario ----
 MAP_SIZE  = 2000.0      # m, square area
-NUM_UAVS  = 5
+NUM_UAVS  = 8
 NUM_TEAMS = 3           # ground rescue teams, N_g
 
 # ---- UAV ----
