@@ -10,7 +10,7 @@ BIRTH_END_SLOT = 3200   # targets appear only up to this slot (1600 s); the rest
 # ---- Scenario ----
 MAP_SIZE  = 2000.0      # m, square area
 NUM_UAVS  = 8
-NUM_TEAMS = 3           # ground rescue teams, N_g
+NUM_TEAMS = 2           # ground rescue teams, N_g
 
 # ---- UAV ----
 H     = 100.0           # m, altitude
@@ -26,7 +26,8 @@ Q_TRUE_RANGE = (0.05, 2.0)
 # the agent has to correct it online (feedback / reflection).
 Q_PRIOR      = 0.01
 
-P_BIRTH = 0.015            # target birth probability per slot, uniform over the area
+P_BIRTH = 0.02             # target birth probability per slot, uniform over the area (evaluation default)
+P_BIRTH_RANGE = (0.01, 0.05)  # training: p_b drawn uniformly per mission
 
 
 def f_mat(dt: float = DT) -> np.ndarray:
@@ -117,7 +118,7 @@ Q_BOUNDS       = (1e-3, 2.0)
 
 # ---- PPO ----
 PPO_LR         = 3e-4
-PPO_GAMMA      = 0.99    # per second (returns are discounted by gamma ** elapsed seconds)
+PPO_GAMMA      = 0.997   # per second (returns are discounted by gamma ** elapsed seconds)
 PPO_LAMBDA     = 0.95
 PPO_CLIP       = 0.2
 PPO_EPOCHS     = 4
@@ -128,7 +129,7 @@ PPO_MINIBATCH  = 256
 HIDDEN         = 64
 
 # ---- Training ----
-TRAIN_EPISODES      = 10000   # missions
+TRAIN_EPISODES      = 5000   # missions
 NUM_WORKERS         = 16       # parallel processes collecting missions
 MISSIONS_PER_UPDATE = 16      # missions per PPO update (= NUM_WORKERS, so no worker sits idle)
 SAVE_EVERY          = 500     # missions between checkpoints

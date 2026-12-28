@@ -15,7 +15,7 @@ import torch
 from config.params import (PPO_LR, PPO_GAMMA, PPO_LAMBDA, PPO_CLIP, PPO_EPOCHS,
                            PPO_ENT_COEF, PPO_VF_COEF, PPO_MAX_GRAD, PPO_MINIBATCH,
                            Q_TRUE_RANGE, T_SLOTS_TRAIN, TRAIN_EPISODES, NUM_WORKERS,
-                           MISSIONS_PER_UPDATE, SAVE_EVERY)
+                           MISSIONS_PER_UPDATE, SAVE_EVERY, P_BIRTH_RANGE)
 from agent.policy import BuilderPolicy
 from agent.builders import RLBuilder
 from agent.agent import Agent
@@ -102,7 +102,7 @@ def _worker_init():
     torch.set_num_threads(1)
 
 
-def collect_mission(state_dict, seed, q_true, q_mode, fixed_chain, event_mode):
+def collect_mission(state_dict, seed, q_true, q_mode, fixed_chain, event_mode, p_birth=None):
     """Runs one training mission with the given policy weights (in a worker).
 
     Weights come in and observations go out as NumPy arrays, not torch tensors:
@@ -117,7 +117,7 @@ def collect_mission(state_dict, seed, q_true, q_mode, fixed_chain, event_mode):
                   event_mode=event_mode, fixed_chain=fixed_chain)
     agent.recorder = Rollout()
     m = run_mission(MTTEnv(t_slots=T_SLOTS_TRAIN), agent, seed=seed, q_true=q_true,
-                    T=T_SLOTS_TRAIN)
+                    T=T_SLOTS_TRAIN, p_birth=p_birth)
     agent.recorder.close()
     for st in agent.recorder.steps:
         st["obs"] = {k: v.numpy() for k, v in st["obs"].items()}
@@ -147,16 +147,18 @@ def train(save_path, episodes=TRAIN_EPISODES, workers=NUM_WORKERS,
 
     pool = mp.get_context("spawn").Pool(workers, initializer=_worker_init) if workers > 1 else None
     done, upd, t_start, next_save = 0, 0, time.time(), SAVE_EVERY
+    pb_lo, pb_hi = P_BIRTH_RANGE
     with open(log_path, "w", newline="") as f:
         log = csv.writer(f)
         log.writerow(["missions", "mean_utility", "mean_rescued", "mean_born", "mean_lost",
-                      "steps", "policy_loss", "value_loss", "entropy", "elapsed_s"])
+                      "steps", "policy_loss", "value_loss", "entropy", "elapsed_s", "mean_p_birth"])
         try:
             while done < episodes:
                 n = min(missions_per_update, episodes - done)
                 sd = {k: v.detach().cpu().numpy().copy() for k, v in policy.state_dict().items()}
                 args = [(sd, int(rng.integers(1 << 30)), float(np.exp(rng.uniform(lo, hi))),
-                         q_mode, fixed_chain, event_mode) for _ in range(n)]
+                         q_mode, fixed_chain, event_mode, float(rng.uniform(pb_lo, pb_hi)))
+                        for _ in range(n)]
                 results = pool.starmap(collect_mission, args) if pool else [collect_mission(*a) for a in args]
                 rollouts = _to_torch([r for r, _ in results])
                 ms = [m for _, m in results]
@@ -168,11 +170,11 @@ def train(save_path, episodes=TRAIN_EPISODES, workers=NUM_WORKERS,
                        np.mean([m["n_rescued"] for m in ms]), np.mean([m["n_born"] for m in ms]),
                        np.mean([m["n_lost"] for m in ms]), sum(len(r) for r in rollouts),
                        st.get("pl", 0.0), st.get("vl", 0.0), st.get("ent", 0.0),
-                       time.time() - t_start]
+                       time.time() - t_start, np.mean([a[-1] for a in args])]
                 log.writerow(row)
                 f.flush()
                 print(f"[train {done:6d}/{episodes}] utility={row[1]:.2f}  rescued={row[2]:.1f}/{row[3]:.1f}  "
-                      f"lost={row[4]:.1f}  steps={row[5]}  ent={row[8]:.2f}  "
+                      f"lost={row[4]:.1f}  p_b={row[10]:.3f}  steps={row[5]}  ent={row[8]:.2f}  "
                       f"elapsed={row[9] / 60:.1f} min  ETA={row[9] / done * (episodes - done) / 3600:.1f}h",
                       flush=True)
                 if done >= next_save or done >= episodes:

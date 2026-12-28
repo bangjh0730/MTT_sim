@@ -3,7 +3,7 @@
   python main.py --mode train [--episodes 10000] [--workers 8] [--missions_per_update 8] [--fixed_chain]
   python main.py --mode eval  --builder rl|heuristic|grstaps|tase|reimer|bgdts
                  [--q_mode fixed|filter|full|oracle] [--event_mode event|periodic]
-                 [--seeds 10] [--q_true 0.05]
+                 [--seeds 10] [--q_true 0.05] [--p_birth 0.015]
 """
 import argparse
 import json
@@ -30,12 +30,13 @@ def main():
     ap.add_argument("--seeds", type=int, default=10, help="eval: number of missions")
     ap.add_argument("--seed0", type=int, default=1000, help="eval: first seed (held out from training)")
     ap.add_argument("--q_true", type=float, default=P.Q_TRUE)
+    ap.add_argument("--p_birth", type=float, default=P.P_BIRTH, help="eval: target birth probability per slot")
     ap.add_argument("--save", default="./results")
     args = ap.parse_args()
 
     from envs.MTTEnv import MTTEnv
     print(f"[Config] map={P.MAP_SIZE:.0f} m  uavs={P.NUM_UAVS}  teams={P.NUM_TEAMS}  "
-          f"p_b={P.P_BIRTH}  q_true={P.Q_TRUE}  q_prior={P.Q_PRIOR}  v_target={P.V_MAX_TARGET * 3.6:.0f} km/h  "
+          f"p_b={P.P_BIRTH} (train {P.P_BIRTH_RANGE[0]}-{P.P_BIRTH_RANGE[1]})  gamma={P.PPO_GAMMA}  q_true={P.Q_TRUE}  q_prior={P.Q_PRIOR}  v_target={P.V_MAX_TARGET * 3.6:.0f} km/h  "
           f"reward={P.REWARD}  T_surv={P.T_SURV}")
 
     if args.mode == "train":
@@ -53,7 +54,7 @@ def main():
 
     runs = []
     for s in range(args.seed0, args.seed0 + args.seeds):
-        m = run_mission(env, agent, seed=s, q_true=args.q_true)
+        m = run_mission(env, agent, seed=s, q_true=args.q_true, p_birth=args.p_birth)
         runs.append(m)
         print(f"[seed {s}] utility={m['total_utility']:.2f}  rescued={m['n_rescued']}/{m['n_born']}  "
               f"lost={m['n_lost']}  det_delay={m['mean_detection_delay']:.0f}s  "
@@ -65,7 +66,7 @@ def main():
     summary = {k: float(np.nanmean([r[k] for r in runs])) for k in keys}
     print("[Mean] " + "  ".join(f"{k}={v:.3f}" for k, v in summary.items()))
     os.makedirs(args.save, exist_ok=True)
-    name = f"eval_{args.builder}_{args.q_mode}_{args.event_mode}.json"
+    name = f"eval_{args.builder}_{args.q_mode}_{args.event_mode}_pb{args.p_birth}.json"
     with open(os.path.join(args.save, name), "w") as f:
         json.dump({"summary": summary, "runs": runs}, f, indent=1, default=float)
 
