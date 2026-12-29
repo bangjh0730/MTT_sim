@@ -13,7 +13,9 @@ import time
 
 import numpy as np
 
-from config.params import (DT, NIS_EVENT, PERIOD_SLOTS, TEAM_LATE_S, MIN_REPLAN_GAP, REWARD)
+from config.params import (DT, NIS_EVENT, PERIOD_SLOTS, TEAM_LATE_S, MIN_REPLAN_GAP, REWARD,
+                           CHECK_DELAYS)
+# (REPLAN_GATE is read by the factory and the trainer, which pass replan_gate)
 from agent.tracker import Tracker
 from agent.reflection import MotionModelCorrector
 from agent.world_model import RegionBelief, reacquire_time
@@ -33,10 +35,14 @@ def reward_of(u):
 
 
 class Agent:
-    def __init__(self, builder, q_mode="full", event_mode="event", fixed_chain=False):
+    def __init__(self, builder, q_mode="full", event_mode="event", fixed_chain=False,
+                 replan_gate=False):
         self.builder = builder
+        # replan_gate: at each trigger the builder first decides whether to keep the
+        # current plan or rebuild it (learned agent only; baselines always rebuild)
+        self.replan_gate = replan_gate and event_mode == "event" and hasattr(builder, "decide_replan")
         self.q_mode = q_mode
-        self.event_mode = event_mode          # "event" or "periodic"
+        self.event_mode = event_mode          # "self", "event" or "periodic"
         self.fixed_chain = fixed_chain
         self.recorder = None                  # training rollout, set by the trainer
 
@@ -48,7 +54,11 @@ class Agent:
         self.plan = Plan()
         self.uav_ids, self.team_ids = sorted(env.uavs), sorted(env.teams)
         self.last_cmd = {}
-        self.last_replan = -10 ** 9
+        self.last_replan = -10 ** 9           # slot of the last decision (keep or rebuild)
+        self.last_rebuild = 0                 # slot of the last rebuild
+        self.n_kept = 0
+        self.next_check = 0                   # "self" mode: slot of the next check
+        self.since_check = {}                 # "self" mode: what happened since the last check
         self.idle_prev = set()
         self.n_events = 0
         self.event_counts = {}
@@ -115,6 +125,18 @@ class Agent:
             events.append("uav_idle")          # a UAV has just run out of subtasks
         self.idle_prev = idle_now
 
+        if self.event_mode == "self":
+            # No predefined events: everything the event detector noticed is accumulated as
+            # information, and the agent looks at the state when it chose to.
+            for e in events:
+                if e != "start":
+                    self.since_check[e] = self.since_check.get(e, 0) + 1
+            if t >= self.next_check:
+                self.check(obs, now)
+            self.last_cmd = dispatch(self.plan, self.tracker.tracks, self.belief,
+                                     obs["uav_pos"], obs["team_pos"], now)
+            return self.last_cmd
+
         if self.event_mode == "periodic":
             events = ["start"] if t == 0 else (["periodic"] if t - self.last_replan >= PERIOD_SLOTS else [])
         else:
@@ -139,11 +161,57 @@ class Agent:
             if c.target == k:
                 c.done = True
 
+    def _snapshot(self, obs, now):
+        return Snapshot(now=now, tracks=self.tracker.tracks, q_model=self.corrector.q_model,
+                        belief=self.belief, uav_pos=dict(obs["uav_pos"]),
+                        team_pos=dict(obs["team_pos"]))
+
+    def check(self, obs, now):
+        """"self" mode: the agent looks at the state, decides whether to keep or rebuild
+        the plan, and chooses when to look again."""
+        t = obs["t"]
+        self.n_events += 1
+        for e, n in self.since_check.items():
+            self.event_counts[e] = self.event_counts.get(e, 0) + n
+        since_check = (t - self.last_replan) * DT if self.last_replan >= 0 else 0.0
+        self.last_replan = t
+        rebuild = True
+        if t > 0 and hasattr(self.builder, "decide_replan"):
+            gate = BuildState(self._snapshot(obs, now), list(self.plan.live()),
+                              fixed_chain=self.fixed_chain, events=self.since_check,
+                              since_rebuild=(t - self.last_rebuild) * DT, since_check=since_check)
+            rebuild = self.builder.decide_replan(gate, self)
+        if rebuild:
+            self._rebuild(obs, now, self.since_check)
+        else:
+            self.n_kept += 1
+        delay = CHECK_DELAYS[0]
+        if len(CHECK_DELAYS) > 1 and hasattr(self.builder, "choose_check_delay"):
+            st = BuildState(self._snapshot(obs, now), list(self.plan.live()),
+                            fixed_chain=self.fixed_chain, events=self.since_check,
+                            since_rebuild=(t - self.last_rebuild) * DT, since_check=since_check)
+            delay = self.builder.choose_check_delay(st, self)
+        self.next_check = t + max(1, int(round(delay / DT)))
+        self.since_check = {}
+
     def replan(self, obs, now, events):
         self.n_events += 1
         for e in set(events):
             self.event_counts[e] = self.event_counts.get(e, 0) + 1
         self.last_replan = obs["t"]
+        if self.replan_gate and "start" not in events:
+            snap = Snapshot(now=now, tracks=self.tracker.tracks, q_model=self.corrector.q_model,
+                            belief=self.belief, uav_pos=dict(obs["uav_pos"]),
+                            team_pos=dict(obs["team_pos"]))
+            gate = BuildState(snap, list(self.plan.live()), fixed_chain=self.fixed_chain,
+                              events=events, since_rebuild=(obs["t"] - self.last_rebuild) * DT)
+            if not self.builder.decide_replan(gate, self):
+                self.n_kept += 1             # the current plan stays in force
+                return
+        self._rebuild(obs, now, events)
+
+    def _rebuild(self, obs, now, events):
+        self.last_rebuild = obs["t"]
         # The whole plan is rebuilt at every event, subtasks under way included: the
         # latest plan always takes priority. Only the fact that a UAV's last
         # narrow-beam attempt on a target missed is carried over, so the executor
@@ -153,7 +221,7 @@ class Agent:
         snap = Snapshot(now=now, tracks=self.tracker.tracks, q_model=self.corrector.q_model,
                         belief=self.belief, uav_pos=dict(obs["uav_pos"]),
                         team_pos=dict(obs["team_pos"]))
-        state = BuildState(snap, kept, fixed_chain=self.fixed_chain)
+        state = BuildState(snap, kept, fixed_chain=self.fixed_chain, events=events)
         t0 = time.perf_counter()
         self.plan = self.builder.build(state, self)
         self.decision_times.append(time.perf_counter() - t0)

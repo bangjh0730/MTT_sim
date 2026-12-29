@@ -24,7 +24,7 @@ def run_mission(env, agent, seed, q_true, T=None, diagnostics=False, p_birth=Non
     chains = {}
     for _, _, ch, _ in agent.chain_log:
         chains[ch] = chains.get(ch, 0) + 1
-    m.update({"n_events": agent.n_events,
+    m.update({"n_events": agent.n_events, "n_kept": agent.n_kept,
               "events": dict(agent.event_counts),
               "mean_decision_ms": 1e3 * float(np.mean(agent.decision_times)) if agent.decision_times else 0.0,
               "q_true": q_true, "p_birth": p_birth, "q_final": agent.corrector.q_hat,

@@ -11,10 +11,14 @@ import os
 
 import torch
 
+from config.params import REPLAN_GATE, RL_EVENT_MODE
+
 BUILDERS = ("rl", "heuristic", "grstaps", "tase", "reimer", "bgdts")
 
 
-def make_agent(name, save="./results", q_mode="full", event_mode="event", checkpoint=None):
+def make_agent(name, save="./results", q_mode="full", event_mode=None, checkpoint=None):
+    if event_mode is None:      # the learned agent decides when to reason; baselines use events
+        event_mode = RL_EVENT_MODE if name == "rl" else "event"
     if name == "reimer":
         from baselines.reimer import ReimerBaseline
         return ReimerBaseline(q_mode=q_mode)
@@ -37,4 +41,5 @@ def make_agent(name, save="./results", q_mode="full", event_mode="event", checkp
     else:
         from agent.builders import HeuristicBuilder
         builder = HeuristicBuilder()
-    return Agent(builder, q_mode=q_mode, event_mode=event_mode, fixed_chain=(name == "tase"))
+    return Agent(builder, q_mode=q_mode, event_mode=event_mode, fixed_chain=(name == "tase"),
+                 replan_gate=(name == "rl" and REPLAN_GATE))

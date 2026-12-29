@@ -9,6 +9,8 @@ import numpy as np
 
 from config.params import MAX_BUILD_STEPS
 from agent.encoding import encode
+from agent.task_model import Candidate
+from config.params import CHECK_DELAYS
 
 
 def _forced(state, cands):
@@ -24,6 +26,24 @@ class RLBuilder:
     def __init__(self, policy, greedy=True):
         self.policy = policy
         self.greedy = greedy
+
+    def decide_replan(self, state, agent):
+        """At a trigger: keep the current plan (False) or rebuild it (True)."""
+        cands = [Candidate("keep"), Candidate("replan")]
+        obs = encode(state, cands)
+        a, logp, v = self.policy.act(obs, greedy=self.greedy)
+        if agent.recorder is not None:
+            agent.recorder.add(obs, a, logp, v, state.s.now, phi=len(state.s.tracks))
+        return a == 1
+
+    def choose_check_delay(self, state, agent):
+        """"self" mode: when to look at the state again (one of CHECK_DELAYS, s)."""
+        cands = [Candidate("wait", feats=(0.0, d, 0.0, 0.0, 0.0)) for d in CHECK_DELAYS]
+        obs = encode(state, cands)
+        a, logp, v = self.policy.act(obs, greedy=self.greedy)
+        if agent.recorder is not None:
+            agent.recorder.add(obs, a, logp, v, state.s.now, phi=len(state.s.tracks))
+        return CHECK_DELAYS[a]
 
     def build(self, state, agent):
         while not state.finished:

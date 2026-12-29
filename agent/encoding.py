@@ -9,10 +9,11 @@ import torch
 
 from config.params import (DT, MAP_SIZE, V_MAX_TARGET, T_SURV, T_SLOTS, MAX_BUILD_STEPS,
                            Q_PRIOR)
-from agent.task_model import KINDS
+from agent.task_model import KINDS, EVENT_TYPES
 from agent.world_model import reacquire_time, survival_utility
 
-TARGET_DIM, REGION_DIM, UAV_DIM, TEAM_DIM, GLOBAL_DIM = 11, 4, 4, 4, 6
+TARGET_DIM, REGION_DIM, UAV_DIM, TEAM_DIM = 11, 4, 4, 4
+GLOBAL_DIM = 6 + len(EVENT_TYPES) + 2
 PAIR_DIM = 6
 KIND_IDX = {k: i for i, k in enumerate(KINDS)}
 
@@ -56,7 +57,9 @@ def encode(state, cands):
                    len(plan.team_queue(g)) / 2.0])
     glob = [s.now / (T_SLOTS * DT), np.log10(s.q_model / Q_PRIOR), len(tids) / 10.0,
             len(state.open_arrivals()) / 3.0, state.steps / MAX_BUILD_STEPS,
-            float(state.fixed_chain)]
+            float(state.fixed_chain),
+            *[min(state.events.get(e, 0), 3) / 3.0 for e in EVENT_TYPES],
+            min(state.since_rebuild, 300.0) / 60.0, min(state.since_check, 60.0) / 20.0]
 
     kind, ent_type, ent_idx, ex_type, ex_idx, pair = [], [], [], [], [], []
     for c in cands:

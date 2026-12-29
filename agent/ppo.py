@@ -15,7 +15,8 @@ import torch
 from config.params import (PPO_LR, PPO_GAMMA, PPO_LAMBDA, PPO_CLIP, PPO_EPOCHS,
                            PPO_ENT_COEF, PPO_VF_COEF, PPO_MAX_GRAD, PPO_MINIBATCH,
                            Q_TRUE_RANGE, T_SLOTS_TRAIN, TRAIN_EPISODES, NUM_WORKERS,
-                           MISSIONS_PER_UPDATE, SAVE_EVERY, P_BIRTH_RANGE, SHAPING_C)
+                           MISSIONS_PER_UPDATE, SAVE_EVERY, P_BIRTH_RANGE, SHAPING_C,
+                           REPLAN_GATE, RL_EVENT_MODE)
 from agent.policy import BuilderPolicy
 from agent.builders import RLBuilder
 from agent.agent import Agent
@@ -119,7 +120,8 @@ def collect_mission(state_dict, seed, q_true, q_mode, fixed_chain, event_mode, p
     policy.load_state_dict({k: torch.from_numpy(v) for k, v in state_dict.items()})
     policy.eval()
     agent = Agent(RLBuilder(policy, greedy=False), q_mode=q_mode,
-                  event_mode=event_mode, fixed_chain=fixed_chain)
+                  event_mode=event_mode, fixed_chain=fixed_chain,
+                  replan_gate=REPLAN_GATE and not fixed_chain)
     agent.recorder = Rollout()
     m = run_mission(MTTEnv(t_slots=T_SLOTS_TRAIN), agent, seed=seed, q_true=q_true,
                     T=T_SLOTS_TRAIN, p_birth=p_birth)
@@ -138,9 +140,11 @@ def _to_torch(rollouts):
 
 def train(save_path, episodes=TRAIN_EPISODES, workers=NUM_WORKERS,
           missions_per_update=MISSIONS_PER_UPDATE, seed=0, q_mode="full",
-          fixed_chain=False, event_mode="event"):
+          fixed_chain=False, event_mode=None):
     """PPO training. Each update collects `missions_per_update` missions in parallel
     with the current policy (true q drawn per mission), then updates the policy."""
+    if event_mode is None:
+        event_mode = "event" if fixed_chain else RL_EVENT_MODE
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
     policy = BuilderPolicy()
@@ -156,7 +160,8 @@ def train(save_path, episodes=TRAIN_EPISODES, workers=NUM_WORKERS,
     with open(log_path, "w", newline="") as f:
         log = csv.writer(f)
         log.writerow(["missions", "mean_utility", "mean_rescued", "mean_born", "mean_lost",
-                      "steps", "policy_loss", "value_loss", "entropy", "elapsed_s", "mean_p_birth"])
+                      "steps", "policy_loss", "value_loss", "entropy", "elapsed_s", "mean_p_birth",
+                      "keep_frac"])
         try:
             while done < episodes:
                 n = min(missions_per_update, episodes - done)
@@ -175,11 +180,12 @@ def train(save_path, episodes=TRAIN_EPISODES, workers=NUM_WORKERS,
                        np.mean([m["n_rescued"] for m in ms]), np.mean([m["n_born"] for m in ms]),
                        np.mean([m["n_lost"] for m in ms]), sum(len(r) for r in rollouts),
                        st.get("pl", 0.0), st.get("vl", 0.0), st.get("ent", 0.0),
-                       time.time() - t_start, np.mean([a[-1] for a in args])]
+                       time.time() - t_start, np.mean([a[-1] for a in args]),
+                       np.mean([m["n_kept"] / max(m["n_events"], 1) for m in ms])]
                 log.writerow(row)
                 f.flush()
                 print(f"[train {done:6d}/{episodes}] utility={row[1]:.2f}  rescued={row[2]:.1f}/{row[3]:.1f}  "
-                      f"lost={row[4]:.1f}  p_b={row[10]:.3f}  steps={row[5]}  ent={row[8]:.2f}  "
+                      f"lost={row[4]:.1f}  p_b={row[10]:.3f}  kept={100 * row[11]:.0f}%  steps={row[5]}  ent={row[8]:.2f}  "
                       f"elapsed={row[9] / 60:.1f} min  ETA={row[9] / done * (episodes - done) / 3600:.1f}h",
                       flush=True)
                 if done >= next_save or done >= episodes:

@@ -31,7 +31,10 @@ from config.params import (DT, T_SURV, ARRIVAL_LEAD, TRACK_MARGIN, TRACK_WINDOW,
 from agent.world_model import (reacquire_time, propagate_cov, post_measurement_cov,
                                uav_travel, team_travel, survival_utility)
 
-KINDS = ("rescue", "track", "scan", "finish")
+KINDS = ("rescue", "track", "scan", "finish", "keep", "replan", "wait")
+# Trigger types the agent observes (multi-hot in the global features).
+EVENT_TYPES = ("detection", "rescue", "loss", "miss", "team_late", "uav_idle",
+               "prediction_error", "track_deadline", "periodic")
 ARRIVAL_TAIL = 30.0       # s an arrival track may continue after the predicted arrival
 TRACK_HORIZON = 120.0     # s, tracks are only planned this far ahead
 MAX_TEAM_QUEUE = 2
@@ -107,8 +110,17 @@ class Candidate:
 class BuildState:
     """MDP state of one planning episode (one event): the partial plan being built."""
 
-    def __init__(self, snap: Snapshot, kept: list, fixed_chain: bool = False):
+    def __init__(self, snap: Snapshot, kept: list, fixed_chain: bool = False,
+                 events=(), since_rebuild: float = 0.0, since_check: float = 0.0):
         self.s = snap
+        if isinstance(events, dict):        # counts of what happened since the last check
+            self.events = dict(events)
+        else:
+            self.events = {}
+            for e in events:
+                self.events[e] = self.events.get(e, 0) + 1
+        self.since_rebuild = since_rebuild  # s since the plan was last rebuilt
+        self.since_check = since_check      # s since the agent last looked at the state
         self.plan = Plan(kept)
         self.fixed_chain = fixed_chain
         self.steps = 0

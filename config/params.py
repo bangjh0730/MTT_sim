@@ -115,6 +115,16 @@ MAX_BUILD_STEPS = 40     # building steps per event before the plan is closed
 PERIOD_SLOTS    = 40     # periodic replanning interval (ablation, and fallback heartbeat)
 TEAM_LATE_S     = 15.0   # s, a team this late against its predicted arrival raises an event
 NIS_EVENT       = 13.8   # normalized innovation squared above which an event is raised (chi2_2, 0.999)
+# When the learned agent reasons:
+#   "self"     no predefined events: the agent checks the state at times it chooses itself
+#              (CHECK_DELAYS) and decides at each check whether to keep or rebuild the plan
+#   "event"    predefined events; at each event the agent decides whether to keep or rebuild
+#   "periodic" rebuild every PERIOD_SLOTS (ablation)
+# Baselines always use "event" (rebuild at every event), as in their papers.
+RL_EVENT_MODE   = "self"
+CHECK_DELAYS    = (1.0, 2.0, 5.0, 10.0, 20.0)  # s, choices for the time to the next check ("self");
+                                               # a single value gives a fixed check interval
+REPLAN_GATE     = True   # "event" mode: at each event the policy chooses to keep the plan or rebuild it
 MIN_REPLAN_GAP  = 10     # slots; prediction-error, idle and periodic events are not acted on more often
 
 # Online q correction (covariance matching on the innovation sequence)
