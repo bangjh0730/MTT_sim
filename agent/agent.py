@@ -144,9 +144,12 @@ class Agent:
         for e in set(events):
             self.event_counts[e] = self.event_counts.get(e, 0) + 1
         self.last_replan = obs["t"]
-        # Subtasks already being executed are kept; everything else is rebuilt.
-        kept = [c for c in self.plan.live()
-                if c.started and c.kind in ("rescue", "track")]
+        # The whole plan is rebuilt at every event, subtasks under way included: the
+        # latest plan always takes priority. Only the fact that a UAV's last
+        # narrow-beam attempt on a target missed is carried over, so the executor
+        # still re-acquires with the wide beam.
+        missed = {(c.exec_id, c.target) for c in self.plan.live() if c.kind == "track" and c.missed}
+        kept = []
         snap = Snapshot(now=now, tracks=self.tracker.tracks, q_model=self.corrector.q_model,
                         belief=self.belief, uav_pos=dict(obs["uav_pos"]),
                         team_pos=dict(obs["team_pos"]))
@@ -154,6 +157,9 @@ class Agent:
         t0 = time.perf_counter()
         self.plan = self.builder.build(state, self)
         self.decision_times.append(time.perf_counter() - t0)
+        for c in self.plan.live():
+            if c.kind == "track" and (c.exec_id, c.target) in missed:
+                c.missed = True
         self._log_chains(state, now)
 
     def _log_chains(self, state, now):

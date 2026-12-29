@@ -42,7 +42,7 @@ class RLBuilder:
             obs = encode(state, cands)
             a, logp, v = self.policy.act(obs, greedy=self.greedy)
             if agent.recorder is not None:
-                agent.recorder.add(obs, a, logp, v, state.s.now)
+                agent.recorder.add(obs, a, logp, v, state.s.now, phi=len(state.s.tracks))
             state.apply(cands[a])
         return state.plan
 

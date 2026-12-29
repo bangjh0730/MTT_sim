@@ -15,7 +15,7 @@ import torch
 from config.params import (PPO_LR, PPO_GAMMA, PPO_LAMBDA, PPO_CLIP, PPO_EPOCHS,
                            PPO_ENT_COEF, PPO_VF_COEF, PPO_MAX_GRAD, PPO_MINIBATCH,
                            Q_TRUE_RANGE, T_SLOTS_TRAIN, TRAIN_EPISODES, NUM_WORKERS,
-                           MISSIONS_PER_UPDATE, SAVE_EVERY, P_BIRTH_RANGE)
+                           MISSIONS_PER_UPDATE, SAVE_EVERY, P_BIRTH_RANGE, SHAPING_C)
 from agent.policy import BuilderPolicy
 from agent.builders import RLBuilder
 from agent.agent import Agent
@@ -23,22 +23,27 @@ from agent.runner import run_mission
 
 
 class Rollout:
+    """Training transitions of one mission. `phi` is the number of detected, unrescued
+    targets at the step; the shaping term gamma**dt * C*phi' - C*phi is added to each
+    transition (potential 0 at the end of the mission)."""
+
     def __init__(self):
         self.steps, self.pending = [], 0.0
 
-    def add(self, obs, a, logp, v, now):
+    def add(self, obs, a, logp, v, now, phi=0):
         if self.steps:
             prev = self.steps[-1]
-            prev["reward"] += self.pending
             prev["dt"] = now - prev["time"]
+            prev["reward"] += self.pending + SHAPING_C * (PPO_GAMMA ** prev["dt"] * phi - prev["phi"])
         self.pending = 0.0
-        self.steps.append({"obs": obs, "a": a, "logp": logp, "v": v, "time": now,
+        self.steps.append({"obs": obs, "a": a, "logp": logp, "v": v, "time": now, "phi": phi,
                            "reward": 0.0, "dt": 0.0, "done": False})
 
     def close(self):
         if self.steps:
-            self.steps[-1]["reward"] += self.pending
-            self.steps[-1]["done"] = True
+            last = self.steps[-1]
+            last["reward"] += self.pending - SHAPING_C * last["phi"]
+            last["done"] = True
         self.pending = 0.0
 
 

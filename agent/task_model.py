@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from config.params import (DT, T_SURV, ARRIVAL_LEAD, TRACK_MARGIN, TRACK_WINDOW,
-                           SCAN_HORIZON, MAX_BUILD_STEPS)
+                           SCAN_HORIZON, MAX_BUILD_STEPS, SCAN_TOP_K)
 from agent.world_model import (reacquire_time, propagate_cov, post_measurement_cov,
                                uav_travel, team_travel, survival_utility)
 
@@ -253,16 +253,23 @@ class BuildState:
                                             survival_utility(s.now - self.t0(k)))))
 
         # scan(R, uav): the UAV sweeps R with the wide beam whenever it has no
-        # track to execute, until the scan ends
+        # track to execute, until the scan ends. Only the SCAN_TOP_K regions with the
+        # most expected undetected targets that no other UAV is scanning are offered
+        # (nearer first on ties).
+        masses = [s.belief.region_mass(r) for r in range(s.belief.n_regions)]
+        claimed = {c.region for c in self.plan.live() if c.kind == "scan"}
+        free = [r for r in range(s.belief.n_regions) if r not in claimed]
         for i in sorted(s.uav_pos):
             if self.plan.scan_of(i) is not None:
                 continue
-            for r in range(s.belief.n_regions):
+            top = sorted(free,
+                         key=lambda r: (-masses[r], uav_travel(s.uav_pos[i], s.belief.region_centre(r))))
+            for r in top[:SCAN_TOP_K]:
                 c = s.belief.region_centre(r)
                 out.append(Candidate("scan", region=r, exec_type="uav", exec_id=i,
                                      start=s.now, end=s.now + SCAN_HORIZON,
                                      feats=(uav_travel(s.uav_pos[i], c), 0.0, 0.0, 0.0,
-                                            s.belief.region_mass(r))))
+                                            masses[r])))
 
         if self.can_finish():
             out.append(Candidate("finish"))

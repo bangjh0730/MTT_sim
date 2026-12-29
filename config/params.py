@@ -90,6 +90,11 @@ R_G    = 20.0                      # m, rescue radius around the TRUE position
 # "rescue+utility": 1 + u_k. Returns are discounted by gamma ** (elapsed s) either way,
 # so earlier rescues are still preferred.
 REWARD = "rescue"
+# Potential-based shaping (Ng et al., ICML 1999): Phi(s) = SHAPING_C x number of detected,
+# unrescued targets; each transition adds gamma**dt * Phi(s') - Phi(s). A detection is paid
+# when it happens, the same amount is taken back at the rescue or loss, so the optimal
+# policy is unchanged. 0 disables shaping.
+SHAPING_C = 0.5
 
 # ---- Survival ----
 XI     = 60.0                      # s, survival time constant
@@ -104,6 +109,7 @@ ARRIVAL_LEAD    = 20.0   # s, an arrival track starts this long before the team'
 TRACK_MARGIN    = 2.0    # s, a track measurement is placed this long before the re-acquire deadline
 TRACK_WINDOW    = 6.0    # s, half-width of the window in which a track measurement may be taken
 REACQ_K         = 3.0    # k-sigma of the predicted position that must fit in the beam footprint (L = 3, Lei et al. TCOM 2026)
+SCAN_TOP_K      = 4      # scan candidates per UAV: the K regions with the most expected undetected targets
 SCAN_HORIZON    = 60.0   # s, length of a scan subtask when a UAV has nothing else scheduled
 MAX_BUILD_STEPS = 40     # building steps per event before the plan is closed
 PERIOD_SLOTS    = 40     # periodic replanning interval (ablation, and fallback heartbeat)
@@ -122,7 +128,7 @@ PPO_GAMMA      = 0.997   # per second (returns are discounted by gamma ** elapse
 PPO_LAMBDA     = 0.95
 PPO_CLIP       = 0.2
 PPO_EPOCHS     = 4
-PPO_ENT_COEF   = 0.01
+PPO_ENT_COEF   = 0.003
 PPO_VF_COEF    = 0.5
 PPO_MAX_GRAD   = 0.5
 PPO_MINIBATCH  = 256
