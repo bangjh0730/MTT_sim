@@ -11,7 +11,7 @@ Per slot:
 import numpy as np
 
 from config.params import (NUM_UAVS, NUM_TEAMS, MAP_SIZE, T_SLOTS, DT, Q_TRUE,
-                           V_MAX_TARGET, R_MIN, R_D, SNR_MIN)
+                           V_MAX_TARGET, R_MIN, R_D, SNR_MIN, PLAN_DISSEMINATION)
 from components import BS, UAV, Target, Team
 from envs.ISAC import measure, radar_snr, in_beam, uplink_rate
 from envs.rescue import apply_rescues, apply_expiry
@@ -39,6 +39,7 @@ class MTTEnv:
         self.targets: dict = {}
         self.rescued_log, self.lost_log, self.detect_log = [], [], []
         self.total_utility = 0.0
+        self.n_plan_updates = 0
         self.n_born_total = 0
         return self._obs([], [], [], [], [])
 
@@ -66,9 +67,13 @@ class MTTEnv:
         for i, uav in self.uavs.items():
             uav.fly_to(ucmd.get(i, {}).get("waypoint"), self.map_size)
 
+        # A plan update uses the communication part of this slot for the downlink, so
+        # no sensing data reaches the BS in this slot.
+        plan_dl = PLAN_DISSEMINATION and bool(commands.get("plan_update"))
+        self.n_plan_updates += int(bool(commands.get("plan_update")))
         detections, measurements, misses = [], [], []
         for i, uav in self.uavs.items():
-            if uplink_rate(uav.pos, self.bs.pos) < R_MIN:
+            if plan_dl or uplink_rate(uav.pos, self.bs.pos) < R_MIN:
                 continue
             c = ucmd.get(i, {})
             k = c.get("measure")
@@ -133,6 +138,7 @@ class MTTEnv:
                 "n_detected": len(self.detect_log),
                 "n_rescued": len(self.rescued_log),
                 "n_lost": len(self.lost_log),
+                "n_plan_updates": self.n_plan_updates,
                 "mean_detection_delay": float(np.mean(det)) if det else float("nan"),
                 "mean_rescue_delay": float(np.mean(res)) if res else float("nan"),
                 "mean_rescue_after_detection": float(np.mean(res_after_det)) if res_after_det else float("nan")}

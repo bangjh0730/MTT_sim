@@ -26,8 +26,8 @@ Q_TRUE_RANGE = (0.05, 2.0)
 # the agent has to correct it online (feedback / reflection).
 Q_PRIOR      = 0.01
 
-P_BIRTH = 0.02             # target birth probability per slot, uniform over the area (evaluation default)
-P_BIRTH_RANGE = (0.01, 0.05)  # training: p_b drawn uniformly per mission
+P_BIRTH = 0.05             # target birth probability per slot, uniform over the area (evaluation default)
+P_BIRTH_RANGE = (0.03, 0.06)  # training: p_b drawn uniformly per mission
 
 
 def f_mat(dt: float = DT) -> np.ndarray:
@@ -66,6 +66,9 @@ SNR_MIN    = 10 ** (SNR_MIN_DB / 10)
 TAU       = 0.5                    # sensing fraction of a slot
 TAU_SENSE = TAU * DT
 TAU_COMM  = (1.0 - TAU) * DT
+# Plan dissemination: when a new plan is sent to the UAVs and teams, it occupies the
+# communication part of the next slot, so no sensing data is uplinked in that slot.
+PLAN_DISSEMINATION = True
 
 # Measurement noise at unit SNR, R = diag(sigma_r0^2, sigma_theta0^2) / SNR
 SIGMA_R2_0     = 3.4e3             # m^2   (3c^2 / (8 pi^2 B^2) at 1 MHz)
@@ -109,7 +112,6 @@ ARRIVAL_LEAD    = 20.0   # s, an arrival track starts this long before the team'
 TRACK_MARGIN    = 2.0    # s, a track measurement is placed this long before the re-acquire deadline
 TRACK_WINDOW    = 6.0    # s, half-width of the window in which a track measurement may be taken
 REACQ_K         = 3.0    # k-sigma of the predicted position that must fit in the beam footprint (L = 3, Lei et al. TCOM 2026)
-SCAN_TOP_K      = 4      # scan candidates per UAV: the K regions with the most expected undetected targets
 SCAN_HORIZON    = 60.0   # s, length of a scan subtask when a UAV has nothing else scheduled
 MAX_BUILD_STEPS = 40     # building steps per event before the plan is closed
 PERIOD_SLOTS    = 40     # periodic replanning interval (ablation, and fallback heartbeat)

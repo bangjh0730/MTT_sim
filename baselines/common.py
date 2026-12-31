@@ -70,11 +70,13 @@ class DirectBaseline:
 
     def step(self, obs):
         self.perceive(obs)
+        updated = False                      # a new assignment is sent to a team
         for g in self.team_ids:
             if self.serving[g] is None:
                 k = self.choose_target(g, obs["team_pos"][g])
                 if k is not None:
                     self.serving[g] = k
                     self.n_events += 1
+                    updated = True
         return {"uav": {i: self.sweep_command(i, obs["uav_pos"][i]) for i in self.uav_ids},
-                "team": self.team_commands()}
+                "team": self.team_commands(), "plan_update": updated}

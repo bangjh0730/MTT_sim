@@ -14,7 +14,7 @@ import time
 import numpy as np
 
 from config.params import (DT, NIS_EVENT, PERIOD_SLOTS, TEAM_LATE_S, MIN_REPLAN_GAP, REWARD,
-                           CHECK_DELAYS)
+                           CHECK_DELAYS, PLAN_DISSEMINATION)
 # (REPLAN_GATE is read by the factory and the trainer, which pass replan_gate)
 from agent.tracker import Tracker
 from agent.reflection import MotionModelCorrector
@@ -69,6 +69,7 @@ class Agent:
     # ------------------------------------------------------------------
     def step(self, obs) -> dict:
         t = obs["t"]
+        self._rebuilt = False                 # set when a new plan is built in this slot
         now = t * DT
         if t > 0:
             self.tracker.predict_all()
@@ -76,8 +77,10 @@ class Agent:
         self.corrector.observe(nis, t)
         self.tracker.q = self.corrector.q_filter
 
-        wide = [obs["uav_pos"][i] for i in self.uav_ids
-                if self.last_cmd.get("uav", {}).get(i, {}).get("measure") is None]
+        # No sensing data arrived in a slot used to send a plan, so nothing is cleared.
+        sent_plan = PLAN_DISSEMINATION and self.last_cmd.get("plan_update", False)
+        wide = [] if sent_plan else [obs["uav_pos"][i] for i in self.uav_ids
+                                     if self.last_cmd.get("uav", {}).get(i, {}).get("measure") is None]
         self.belief.step(wide)
 
         events = []
@@ -135,6 +138,7 @@ class Agent:
                 self.check(obs, now)
             self.last_cmd = dispatch(self.plan, self.tracker.tracks, self.belief,
                                      obs["uav_pos"], obs["team_pos"], now)
+            self.last_cmd["plan_update"] = self._rebuilt
             return self.last_cmd
 
         if self.event_mode == "periodic":
@@ -152,6 +156,7 @@ class Agent:
             self.replan(obs, now, events)
         self.last_cmd = dispatch(self.plan, self.tracker.tracks, self.belief,
                                  obs["uav_pos"], obs["team_pos"], now)
+        self.last_cmd["plan_update"] = self._rebuilt
         return self.last_cmd
 
     # ------------------------------------------------------------------
@@ -212,6 +217,7 @@ class Agent:
 
     def _rebuild(self, obs, now, events):
         self.last_rebuild = obs["t"]
+        self._rebuilt = True
         # The whole plan is rebuilt at every event, subtasks under way included: the
         # latest plan always takes priority. Only the fact that a UAV's last
         # narrow-beam attempt on a target missed is carried over, so the executor
